@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Lastlight — Workload Command",
-  description: "A personal workload campaign. Recruit captains, fortify your outpost, and hold back the horde.",
+  description: "An explorable 3D workload campaign. Recruit captains, fortify your outpost, and hold back the horde.",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
