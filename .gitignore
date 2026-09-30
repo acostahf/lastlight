@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/.bot-invasion-qa*
 
 # next.js
 /.next/
