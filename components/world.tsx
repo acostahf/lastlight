@@ -4,12 +4,12 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {clone as cloneRig} from 'three/examples/jsm/utils/SkeletonUtils.js';
-import {type Campaign,townPlans,townState,CONSTRUCTION_COST} from '@/lib/game';
-import {HORDE_SIZE,ZOMBIE_HEALTH,zombiePose,nearestTarget,visibleFighters,fighterWeapon,patrolUnit,patrolWaypoint,patrolFormation,patrolSpawn,patrolCombatPost,PATROL_WAYPOINTS,frontlinePost,outsidePosition,stepOutside,type CombatTarget} from '@/lib/horde';
-type Props={campaign:Campaign;selected:number;onBuilding:(i:number)=>void;onCaptain:(id:string)=>void;resetKey:number;night:boolean;focusedCaptain:string};
+import {type Campaign,townPlans,townState,CONSTRUCTION_COST,fighterRoster,FIGHTER_HEALTH,type Fighter} from '@/lib/game';
+import {HORDE_SIZE,ZOMBIE_HEALTH,ZOMBIE_ATTACK,zombiePose,nearestTarget,fighterWeapon,patrolUnit,patrolWaypoint,patrolFormation,patrolSpawn,patrolCombatPost,PATROL_WAYPOINTS,frontlinePost,outsidePosition,stepOutside,type CombatTarget} from '@/lib/horde';
+type Props={campaign:Campaign;selected:number;onBuilding:(i:number)=>void;onCaptain:(id:string)=>void;resetKey:number;night:boolean;focusedCaptain:string;onFighterHit:(id:number)=>void;combatReady:boolean};
 const palette=['#617ef0','#db9071','#b18ce2','#4baba0'];
-export default function World({campaign,selected,onBuilding,onCaptain,resetKey,night,focusedCaptain}:Props){
- const host=useRef<HTMLDivElement>(null),state=useRef(campaign),handlers=useRef({onBuilding,onCaptain}),reset=useRef<()=>void>(()=>{}),focused=useRef(focusedCaptain),selection=useRef(selected),cameraMemory=useRef<{position:THREE.Vector3;target:THREE.Vector3;zoom:number}|null>(null),selectionRing=useRef<THREE.Mesh|null>(null),[loading,setLoading]=useState(true),[failed,setFailed]=useState('');state.current=campaign;handlers.current={onBuilding,onCaptain};selection.current=selected;focused.current=focusedCaptain;
+export default function World({campaign,selected,onBuilding,onCaptain,resetKey,night,focusedCaptain,onFighterHit,combatReady}:Props){
+ const host=useRef<HTMLDivElement>(null),state=useRef(campaign),combat=useRef(combatReady),fighterMemory=useRef(new Map<number,number>()),handlers=useRef({onBuilding,onCaptain,onFighterHit}),reset=useRef<()=>void>(()=>{}),focused=useRef(focusedCaptain),selection=useRef(selected),cameraMemory=useRef<{position:THREE.Vector3;target:THREE.Vector3;zoom:number}|null>(null),selectionRing=useRef<THREE.Mesh|null>(null),[loading,setLoading]=useState(true),[failed,setFailed]=useState('');state.current=campaign;handlers.current={onBuilding,onCaptain,onFighterHit};combat.current=combatReady;selection.current=selected;focused.current=focusedCaptain;
  const signature=campaign.captains.map(c=>`${c.id}:${c.active}:${c.role}:${c.subagents}:${c.status}`).join('|');
  useEffect(()=>{reset.current();},[resetKey]);
  useEffect(()=>{const mesh=selectionRing.current;if(mesh){const plan=townPlans[selected];mesh.position.set(plan.x,.09,plan.z);}},[selected]);
@@ -32,7 +32,7 @@ export default function World({campaign,selected,onBuilding,onCaptain,resetKey,n
  for(let i=0;i<64;i++){const angle=i/64*Math.PI*2;if(Math.abs(angle)<.2||angle>Math.PI*2-.2)continue;const post=mesh(new THREE.BoxGeometry(.3,wallHeight+.3,.3),mat('#79694f'),Math.cos(angle)*8.8,(wallHeight+.3)/2,Math.sin(angle)*8.8);post.rotation.y=-angle;const rail=mesh(new THREE.BoxGeometry(.9,.18,.16),wall,Math.cos(angle)*8.8,wallHeight*.7,Math.sin(angle)*8.8);rail.rotation.y=-angle-Math.PI/2;}
  for(let i=0;i<4;i++){const a=i*Math.PI/2+Math.PI/4;const x=Math.cos(a)*9.2,z=Math.sin(a)*9.2;mesh(new THREE.BoxGeometry(.7,1.2,.7),accent,x,.6,z);mesh(new THREE.BoxGeometry(1.15,.2,1.15),wall,x,1.25,z);}
  // Distinct infected silhouettes, visible even while the model packs load.
- const zombies:{body:THREE.Group;arms:THREE.Group[];legs:THREE.Group[];index:number;hp:number;cycle:number;deadAt:number;hitAt:number}[]=[];
+ const zombies:{body:THREE.Group;arms:THREE.Group[];legs:THREE.Group[];index:number;hp:number;cycle:number;deadAt:number;hitAt:number;lastAttack:number}[]=[];
  const infectedSkin=mat('#83a849'),infectedClothes=[mat('#655047'),mat('#76623f'),mat('#494b48')],infectedEyes=new THREE.MeshBasicMaterial({color:'#ff4535'});materials.push(infectedEyes);
  const cube=new THREE.BoxGeometry(1,1,1);geometries.push(cube);
  function bodyPart(parent:THREE.Object3D,material:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number){const part=new THREE.Mesh(cube,material);part.position.set(x,y,z);part.scale.set(w,h,d);part.castShadow=true;part.receiveShadow=true;parent.add(part);return part;}
@@ -65,22 +65,39 @@ export default function World({campaign,selected,onBuilding,onCaptain,resetKey,n
   for(const side of [-1,1])bodyPart(body,infectedEyes,side*.075,1.055,.185,.06,.045,.025);
   const arms:THREE.Group[]=[],legs:THREE.Group[]=[];
   for(const side of [-1,1]){const arm=new THREE.Group();arm.position.set(side*.25,.83,0);body.add(arm);bodyPart(arm,infectedSkin,0,-.23,0,.12,.46,.13);arms.push(arm);const leg=new THREE.Group();leg.position.set(side*.11,.43,0);body.add(leg);bodyPart(leg,infectedClothes[i%3],0,-.2,0,.14,.4,.17);legs.push(leg);}
-  zombies.push({body,arms,legs,index:i,hp:ZOMBIE_HEALTH,cycle:pose.cycle,deadAt:-1,hitAt:-10});
+  zombies.push({body,arms,legs,index:i,hp:ZOMBIE_HEALTH,cycle:pose.cycle,deadAt:-1,hitAt:-10,lastAttack:-10});
  }
  // Patrol squads and solo scouts search the woods, then engage nearby infected.
  const uniform=mat('#4164a1'),helmet=mat('#344765'),steel=mat('#d1e0e5'),gunmetal=mat('#303b44'),boots=mat('#4e4240');
  const shotMaterial=new THREE.MeshBasicMaterial({color:'#ffe89c'});materials.push(shotMaterial);
- const fighters:{body:THREE.Group;arm:THREE.Group;legs:THREE.Group[];shot:THREE.Mesh;flash:THREE.Mesh;melee:boolean;deployed:boolean;lastAttack:number;shotAt:number;from:THREE.Vector3;to:THREE.Vector3}[]=[];
- const patrols:{waypoint:number;target?:number;searchAfter:number}[]=Array.from({length:12},()=>({waypoint:0,searchAfter:0}));
- for(let i=0;i<24;i++){
+ // Batch fighter parts so one body per recruit stays inexpensive to draw.
+ const fighterParts:{part:THREE.Mesh;body:THREE.Group}[]=[],batches=new Map<THREE.Material,THREE.InstancedMesh>();
+ function drawFighters(){
+  const groups=new Map<THREE.Material,THREE.Mesh[]>();
+  fighters.forEach(f=>f.body.updateMatrixWorld(true));
+  for(const {part,body} of fighterParts){if(!body.visible||part.userData.draw===false)continue;const material=part.material as THREE.Material;const list=groups.get(material)||[];list.push(part);groups.set(material,list);}
+  for(const material of new Set([...groups.keys(),...batches.keys()])){const parts=groups.get(material)||[];let batch=batches.get(material);
+   if(!batch||batch.instanceMatrix.count<parts.length){if(batch){scene.remove(batch);batch.dispose();}batch=new THREE.InstancedMesh(cube,material,Math.max(16,2**Math.ceil(Math.log2(Math.max(1,parts.length)))));batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);batch.castShadow=true;batch.receiveShadow=true;batch.frustumCulled=false;scene.add(batch);batches.set(material,batch);}
+   batch.count=parts.length;parts.forEach((part,i)=>batch!.setMatrixAt(i,part.matrixWorld));batch.instanceMatrix.needsUpdate=true;
+  }
+ }
+ const fighters:{id:number;hp:number;deadAt:number;hitAt:number;pips:THREE.Mesh[];body:THREE.Group;arm:THREE.Group;legs:THREE.Group[];shot:THREE.Mesh;flash:THREE.Mesh;melee:boolean;deployed:boolean;lastAttack:number;shotAt:number;from:THREE.Vector3;to:THREE.Vector3}[]=[];
+ const patrols:{waypoint:number;target?:number;searchAfter:number}[]=[];
+ const healthy=new THREE.MeshBasicMaterial({color:"#88cd7b"}),wounded=new THREE.MeshBasicMaterial({color:"#dc7c57"}),emptyHealth=new THREE.MeshBasicMaterial({color:"#3f4b49"});materials.push(healthy,wounded,emptyHealth);
+ function createFighter(record:Fighter,i:number){
   const body=new THREE.Group(),melee=i%3===0;const post=patrolSpawn(i);body.position.set(post.x,.08,post.z);scene.add(body);
   bodyPart(body,uniform,0,.63,0,.38,.45,.26);bodyPart(body,steel,0,.96,0,.25,.28,.25);bodyPart(body,helmet,0,1.1,0,.32,.12,.3);
   const legs:THREE.Group[]=[];for(const side of [-1,1]){const leg=new THREE.Group();leg.position.set(side*.11,.42,0);body.add(leg);bodyPart(leg,boots,0,-.2,0,.14,.4,.18);legs.push(leg);}
   const arm=new THREE.Group();arm.position.set(.25,.8,0);body.add(arm);bodyPart(arm,uniform,0,-.14,0,.13,.3,.14);
   if(melee){bodyPart(arm,boots,0,-.3,.06,.08,.15,.08);bodyPart(arm,steel,0,-.49,.06,.09,.45,.05);bodyPart(arm,gunmetal,0,-.35,.06,.23,.05,.08);}else{arm.rotation.x=-Math.PI/2;bodyPart(arm,gunmetal,0,-.35,0,.13,.55,.14);bodyPart(arm,boots,0,-.12,.1,.18,.22,.13);}
   const shot=new THREE.Mesh(cube,shotMaterial);shot.scale.set(.045,.045,.32);shot.visible=false;scene.add(shot);const flash=new THREE.Mesh(cube,shotMaterial);flash.scale.set(.16,.16,.16);flash.visible=false;scene.add(flash);
-  fighters.push({body,arm,legs,shot,flash,melee,deployed:i<visibleFighters(campaign.troops),lastAttack:-i*.13,shotAt:-10,from:new THREE.Vector3(),to:new THREE.Vector3()});
+  const pips=Array.from({length:FIGHTER_HEALTH},(_,j)=>{const pip=new THREE.Mesh(cube,healthy);pip.position.set((j-1)*.14,1.35,0);pip.scale.set(.11,.055,.08);body.add(pip);return pip;});
+  body.traverse(o=>{if(o instanceof THREE.Mesh){fighterParts.push({part:o,body});o.visible=false;}});
+  const hp=Math.min(record.hp,fighterMemory.current.get(record.id)??FIGHTER_HEALTH);fighterMemory.current.set(record.id,hp);
+  const fighter={id:record.id,hp,deadAt:hp===0?0:-1,hitAt:-10,pips,body,arm,legs,shot,flash,melee,deployed:true,lastAttack:-i*.13,shotAt:-10,from:new THREE.Vector3(),to:new THREE.Vector3()};fighters.push(fighter);
+  while(patrols.length<=patrolUnit(i))patrols.push({waypoint:0,searchAfter:0});return fighter;
  }
+ fighterRoster(campaign).forEach(createFighter);
  const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),clickables:THREE.Object3D[]=[];let down={x:0,y:0};function pointerDown(e:PointerEvent){down={x:e.clientX,y:e.clientY};}function pointerUp(e:PointerEvent){if(Math.hypot(e.clientX-down.x,e.clientY-down.y)>7)return;const rect=renderer.domElement.getBoundingClientRect();pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);raycaster.setFromCamera(pointer,camera);const hits=raycaster.intersectObjects([...clickables,...buildingTargets],true);if(!hits[0])return;let obj:THREE.Object3D|null=hits[0].object;while(obj){if(obj.userData.captain){handlers.current.onCaptain(obj.userData.captain);return;}if(typeof obj.userData.building==='number'){if(obj.userData.building>=0)handlers.current.onBuilding(obj.userData.building);return;}obj=obj.parent;}}
  renderer.domElement.addEventListener('pointerdown',pointerDown);renderer.domElement.addEventListener('pointerup',pointerUp);
  const animated:{object:THREE.Object3D;mixer:THREE.AnimationMixer;type:string;baseX:number;baseZ:number;phase:number;active:boolean}[]=[],labels:{node:HTMLButtonElement;object:THREE.Object3D}[]=[];const loader=new GLTFLoader();
@@ -102,17 +119,32 @@ export default function World({campaign,selected,onBuilding,onCaptain,resetKey,n
  populate();const clock=new THREE.Clock(),v=new THREE.Vector3();const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;let lastRender=0;
  const resize=()=>{const w=mount.clientWidth,h=mount.clientHeight;renderer.setSize(w,h);const ratio=w/h;camera.left=-13.8*ratio;camera.right=13.8*ratio;camera.top=13.8;camera.bottom=-13.8;camera.updateProjectionMatrix();};const ro=new ResizeObserver(resize);ro.observe(mount);resize();
  const animate=(now:number)=>{if(disposed)return;frame=requestAnimationFrame(animate);if(now-lastRender<30)return;lastRender=now;const dt=Math.min(clock.getDelta(),.08),t=clock.elapsedTime;animated.forEach(a=>{if(!reduced){a.mixer.update(dt);if(a.active&&a.type==='frontline'){const angle=Math.atan2(a.baseZ,a.baseX),stride=Math.sin(t*.4+a.phase)*.45;a.object.position.x=a.baseX-Math.sin(angle)*stride;a.object.position.z=a.baseZ+Math.cos(angle)*stride;a.object.rotation.y=-angle+Math.PI/2;}if(a.type==='fighter'){a.object.position.x=a.baseX+Math.sin(t*.5+a.phase)*.3;a.object.rotation.y=-Math.atan2(a.baseZ,a.baseX)-Math.PI/2;}} });
- zombies.forEach(z=>{const {body,arms,legs,index}=z,pose=zombiePose(index,reduced?0:t),stride=Math.sin(t*5+index);if(pose.cycle!==z.cycle){z.cycle=pose.cycle;z.hp=ZOMBIE_HEALTH;z.deadAt=-1;}
-  body.visible=z.deadAt<0||t-z.deadAt<1.2;body.position.set(pose.x,.06+(reduced?0:Math.abs(stride)*.025),pose.z);body.rotation.x=z.deadAt>=0&&!reduced?-Math.min(1,(t-z.deadAt)/.8)*Math.PI/2:pose.falling&&!reduced?-(pose.age-pose.travel-10)*Math.PI/4:0;
+ const roster=fighterRoster(state.current),records=new Map(roster.map(f=>[f.id,f]));
+ for(const record of roster){if(!fighters.some(f=>f.id===record.id)){
+  const slot=fighters.find(f=>!records.has(f.id)&&t-f.deadAt>1.2);
+  if(slot){slot.id=record.id;slot.hp=record.hp;slot.deadAt=-1;slot.deployed=true;slot.body.rotation.x=0;slot.body.position.set(10.8,.08,0);fighterMemory.current.set(record.id,record.hp);}
+  else createFighter(record,fighters.length);
+ }}
+ fighters.forEach(f=>{const record=records.get(f.id);if(record)f.hp=Math.min(f.hp,record.hp);else if(f.hp>0){f.hp=0;f.deadAt=t;}
+  f.body.visible=f.hp>0||f.deadAt>=0&&t-f.deadAt<1.2;f.shot.visible=false;f.flash.visible=false;
+  f.body.rotation.x=f.hp===0?-Math.min(1,Math.max(0,t-f.deadAt)/.8)*Math.PI/2:0;
+  f.body.scale.setScalar(t-f.hitAt<.12?1.1:1);f.pips.forEach((pip,j)=>{pip.userData.draw=f.hp>0;pip.material=j<f.hp?(f.hp===3?healthy:wounded):emptyHealth;});
+ });
+ zombies.forEach(z=>{const {body,arms,legs,index}=z,pose=zombiePose(index,reduced?0:t),stride=Math.sin(t*5+index);if(pose.cycle!==z.cycle){z.cycle=pose.cycle;if(z.hp<=0){z.hp=ZOMBIE_HEALTH;z.deadAt=-1;body.position.set(pose.x,.06,pose.z);}}
+  const victims=fighters.map((f,i)=>({index:i,x:f.body.position.x,z:f.body.position.z,alive:f.hp>0&&records.has(f.id)}));
+  const victim=z.hp>0?nearestTarget(body.position.x,body.position.z,victims,7.5):undefined;
+  if(z.hp>0&&!reduced){const destination=new THREE.Vector3(victim?.x??pose.x,.06,victim?.z??pose.z),distance=body.position.distanceTo(destination);if(distance>.9)body.position.lerp(destination,Math.min(1,dt*1.6/distance));body.rotation.y=Math.atan2(destination.x-body.position.x,destination.z-body.position.z);}
+  if(victim&&z.hp>0&&!reduced&&combat.current&&t-z.lastAttack>=ZOMBIE_ATTACK.cooldown&&Math.hypot(victim.x-body.position.x,victim.z-body.position.z)<=ZOMBIE_ATTACK.reach){
+   const fighter=fighters[victim.index];z.lastAttack=t;fighter.hp=Math.max(0,fighter.hp-ZOMBIE_ATTACK.damage);fighter.hitAt=t;fighterMemory.current.set(fighter.id,fighter.hp);handlers.current.onFighterHit(fighter.id);if(fighter.hp===0)fighter.deadAt=t;
+  }
+  body.visible=z.deadAt<0||t-z.deadAt<1.2;body.position.y=.06+(reduced?0:Math.abs(stride)*.025);body.rotation.x=z.deadAt>=0&&!reduced?-Math.min(1,(t-z.deadAt)/.8)*Math.PI/2:0;
   body.scale.setScalar(t-z.hitAt<.12?1.12:1);body.rotation.z=reduced?0:Math.sin(t*2+index)*.04;
-  arms.forEach((arm,j)=>{arm.rotation.x=reduced?-1.1:pose.attacking?-1.25+Math.sin(t*7+index+j)*.5:-.85+stride*.16;});legs.forEach((leg,j)=>{leg.rotation.x=reduced||pose.attacking?0:stride*(j?-.3:.3);});});
- const targets=zombies.map(z=>({index:z.index,x:z.body.position.x,z:z.body.position.z,alive:z.hp>0&&!zombiePose(z.index,reduced?0:t).falling}));
- const fighterCount=visibleFighters(state.current.troops);
- fighters.forEach((f,i)=>{f.body.visible=i<fighterCount;if(!f.body.visible){f.deployed=false;return;}if(!f.deployed){f.body.position.set(10.8,.08,0);f.deployed=true;f.lastAttack=t;}});
+  arms.forEach((arm,j)=>{arm.rotation.x=reduced?-1.1:t-z.lastAttack<.5?-1.25+Math.sin((t-z.lastAttack)*7+j)*.5:-.85+stride*.16;});legs.forEach((leg,j)=>{leg.rotation.x=reduced||victim&&Math.hypot(victim.x-body.position.x,victim.z-body.position.z)<1?0:stride*(j?-.3:.3);});});
+ const targets=zombies.map(z=>({index:z.index,x:z.body.position.x,z:z.body.position.z,alive:z.hp>0}));
  // Only nearby sightings interrupt a patrol. Keep that enemy until it dies or escapes.
  const sightings=new Map<number,CombatTarget>();
  patrols.forEach((patrol,unit)=>{
-  const leaderIndex=Math.floor(unit/2)*4+(unit%2===1?3:0);if(leaderIndex>=fighterCount){patrol.target=undefined;return;}
+  const memberIndices=fighters.map((f,i)=>({f,i})).filter(({f,i})=>patrolUnit(i)===unit&&f.hp>0&&records.has(f.id)).map(({i})=>i),leaderIndex=memberIndices[0];if(leaderIndex===undefined){patrol.target=undefined;return;}
   const leader=fighters[leaderIndex].body.position;
   let target=patrol.target===undefined?undefined:targets[patrol.target];
   if(!target?.alive||Math.hypot(target.x-leader.x,target.z-leader.z)>10){
@@ -127,13 +159,13 @@ export default function World({campaign,selected,onBuilding,onCaptain,resetKey,n
   patrol.target=target?.index;
   if(target)sightings.set(unit,target);
   else if(!reduced){
-   const post=patrolWaypoint(unit,patrol.waypoint),members=unit%2===1?1:Math.min(3,fighterCount-leaderIndex);
-   const arrived=Array.from({length:members},(_,slot)=>{const member=fighters[leaderIndex+slot].body.position,destination=patrolFormation(leaderIndex+slot,post);return Math.hypot(destination.x-member.x,destination.z-member.z)<.7;}).every(Boolean);
+   const post=patrolWaypoint(unit,patrol.waypoint);
+   const arrived=memberIndices.map(index=>{const member=fighters[index].body.position,destination=patrolFormation(index,post);return Math.hypot(destination.x-member.x,destination.z-member.z)<.7;}).every(Boolean);
    if(arrived)patrol.waypoint=(patrol.waypoint+1)%PATROL_WAYPOINTS;
   }
  });
  fighters.forEach((f,i)=>{
-  f.shot.visible=false;f.flash.visible=false;if(!f.body.visible)return;
+  f.shot.visible=false;f.flash.visible=false;if(f.hp<=0||!records.has(f.id))return;
   const unit=patrolUnit(i),sighting=sightings.get(unit),target=sighting?.alive?sighting:undefined;
   const post=target?patrolCombatPost(i,target,f.melee):patrolFormation(i,patrolWaypoint(unit,patrols[unit].waypoint));
   const oldX=f.body.position.x,oldZ=f.body.position.z;
@@ -142,15 +174,15 @@ export default function World({campaign,selected,onBuilding,onCaptain,resetKey,n
   if(target)f.body.rotation.y=Math.atan2(target.x-f.body.position.x,target.z-f.body.position.z);else if(!reduced&&moving)f.body.rotation.y=Math.atan2(f.body.position.x-oldX,f.body.position.z-oldZ);
   f.legs.forEach((leg,j)=>{leg.rotation.x=!reduced&&moving?Math.sin(t*8+i)*(j?-.4:.4):0;});
   const weapon=fighterWeapon(f.melee),inReach=target&&Math.hypot(target.x-f.body.position.x,target.z-f.body.position.z)<weapon.reach;
-  if(!reduced&&inReach&&t-f.lastAttack>weapon.cooldown){
+  if(!reduced&&combat.current&&inReach&&t-f.lastAttack>weapon.cooldown){
    f.lastAttack=t;f.shotAt=t;f.from.copy(f.body.position).y=.85;f.to.set(target.x,.85,target.z);
    const enemy=zombies[target.index];enemy.hp-=weapon.damage;enemy.hitAt=t;if(enemy.hp<=0){enemy.deadAt=t;target.alive=false;}
   }
   const since=t-f.lastAttack;f.arm.rotation.x=f.melee?(since<.5&&!reduced?-1.7+Math.sin(since/.5*Math.PI)*2.5:-.3):-Math.PI/2;
   if(!f.melee&&!reduced&&t-f.shotAt<.22){f.shot.visible=true;f.shot.position.lerpVectors(f.from,f.to,Math.min(1,(t-f.shotAt)/.22));f.shot.lookAt(f.to);f.flash.visible=t-f.shotAt<.07;f.flash.position.copy(f.from).addScaledVector(f.to.clone().sub(f.from).normalize(),.45);}
  });
- if(construction)construction.scale.y=.4+.6*Math.min(1,townState(state.current).progress/CONSTRUCTION_COST);controls.update();labels.forEach(l=>{v.copy(l.object.position);v.y+=1.45;v.project(camera);l.node.style.transform=`translate(-50%,-100%) translate(${(v.x*.5+.5)*mount.clientWidth}px,${(-v.y*.5+.5)*mount.clientHeight}px)`;l.node.style.visibility=v.z>1||!(l.node.dataset.show==='true'||l.node.dataset.captain===focused.current)?'hidden':'visible';});renderer.render(scene,camera);};frame=requestAnimationFrame(animate);
- return()=>{cameraMemory.current={position:camera.position.clone(),target:controls.target.clone(),zoom:camera.zoom};disposed=true;cancelAnimationFrame(frame);ro.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointerup',pointerUp);labels.forEach(l=>l.node.remove());new Set(geometries).forEach(g=>g.dispose());new Set(materials).forEach(m=>m.dispose());new Set(textures).forEach(t=>t.dispose());renderer.dispose();renderer.domElement.remove();selectionRing.current=null;};
+ drawFighters();if(construction)construction.scale.y=.4+.6*Math.min(1,townState(state.current).progress/CONSTRUCTION_COST);controls.update();labels.forEach(l=>{v.copy(l.object.position);v.y+=1.45;v.project(camera);l.node.style.transform=`translate(-50%,-100%) translate(${(v.x*.5+.5)*mount.clientWidth}px,${(-v.y*.5+.5)*mount.clientHeight}px)`;l.node.style.visibility=v.z>1||!(l.node.dataset.show==='true'||l.node.dataset.captain===focused.current)?'hidden':'visible';});renderer.render(scene,camera);};frame=requestAnimationFrame(animate);
+ return()=>{cameraMemory.current={position:camera.position.clone(),target:controls.target.clone(),zoom:camera.zoom};disposed=true;cancelAnimationFrame(frame);ro.disconnect();controls.dispose();batches.forEach(batch=>batch.dispose());renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointerup',pointerUp);labels.forEach(l=>l.node.remove());new Set(geometries).forEach(g=>g.dispose());new Set(materials).forEach(m=>m.dispose());new Set(textures).forEach(t=>t.dispose());renderer.dispose();renderer.domElement.remove();selectionRing.current=null;};
  },[townState(campaign).built,Math.floor(campaign.defense/20),signature,night]);
  return <div className="world-container" ref={host}>{loading&&!failed&&<div className="world-loading"><span/>Arriving at your outpost…</div>}{failed&&<div className="world-error" role="alert">{failed}</div>}</div>;
 }

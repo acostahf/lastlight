@@ -2,6 +2,7 @@
 export const HORDE_SIZE = 24;
 export const ASSAULT_CYCLE = 72;
 export const ZOMBIE_HEALTH = 8;
+export const ZOMBIE_ATTACK={damage:1,reach:1.35,cooldown:2};
 const sword={damage:1,reach:1.9,cooldown:2.6};
 const rifle={damage:1,reach:6,cooldown:3.8};
 export function fighterWeapon(melee:boolean){return melee?sword:rifle;}
@@ -21,7 +22,7 @@ export function nearestTarget(x:number,z:number,targets:CombatTarget[],range:num
  for(const target of targets){const d=(target.x-x)**2+(target.z-z)**2;if(target.alive&&d<=distance){best=target;distance=d;}}
  return best;
 }
-export function visibleFighters(troops:number){return Math.min(24,Math.max(0,Math.floor(troops/2)));}
+export function visibleFighters(troops:number){return Math.max(0,Math.floor(troops));}
 // Keep movement outside the walls and corner towers, including diagonal routes.
 export const FIELD_RADIUS=11.8;
 export const WALL_CLEARANCE=10.6;

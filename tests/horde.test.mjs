@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 async function load(file){const code=ts.transpileModule(readFileSync(new URL(file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext}}).outputText;return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);}
 const {HORDE_SIZE,ZOMBIE_HEALTH,zombiePose,nearestTarget,visibleFighters,fighterPost,fighterWeapon,patrolUnit,patrolWaypoint,patrolFormation,patrolSpawn,patrolCombatPost,PATROL_WAYPOINTS,frontlinePost,outsidePosition,stepOutside,WALL_CLEARANCE}=await load('../lib/horde.ts');
-const {initialCampaign,rate,advance,apply,townState,townPlans,CONSTRUCTION_COST}=await load('../lib/game.ts');
+const {initialCampaign,rate,advance,apply,fighterRoster,FIGHTER_HEALTH,townState,townPlans,CONSTRUCTION_COST}=await load('../lib/game.ts');
 test('smaller horde keeps a few attackers and distant reinforcements throughout staggered journeys',()=>{
  for(let t=0;t<1000;t+=.2){
   const poses=Array.from({length:HORDE_SIZE},(_,i)=>zombiePose(i,t));
@@ -28,8 +28,8 @@ test('fighters choose a living enemy in weapon range, rather than firing into em
  targets[1].alive=false;
  assert.equal(nearestTarget(0,0,targets,9)?.index,2);
 });
-test('recruits grow the visible force, including zero troops and renderer cap',()=>{
- assert.equal(visibleFighters(0),0);assert.equal(visibleFighters(25),12);assert.equal(visibleFighters(27),13);assert.equal(visibleFighters(1000),24);
+test('every recruited fighter is represented individually, without a display cap',()=>{
+ assert.equal(visibleFighters(0),0);assert.equal(visibleFighters(25),25);assert.equal(visibleFighters(99),99);assert.equal(visibleFighters(1000),1000);
 });
 test('frontline earns a fighter within 30 seconds while defense retains its pace',()=>{
  const s=initialCampaign();s.captains=s.captains.slice(0,1);const c=s.captains[0];c.active=true;c.subagents=0;
@@ -120,4 +120,28 @@ test('night damage preserves finished town buildings and construction work',()=>
 test('completed town stays bounded while builders keep repairing and fortifying',()=>{
  const s=initialCampaign();s.captains=[{...s.captains[1],active:true}];advance(s,3);
  assert.equal(townState(s).built,townPlans.length);assert.equal(townState(s).progress,0);assert.ok(s.defense<=100&&s.health<=100);
+});
+
+test('99 fighters produce 99 living individuals with three health each',()=>{
+ const s=initialCampaign();s.troops=99;advance(s,0);assert.equal(fighterRoster(s).length,99);assert.ok(fighterRoster(s).every(f=>f.hp===FIGHTER_HEALTH));
+});
+test('one hit leaves two health, later hits accumulate across saved reloads, and third hit kills',()=>{
+ let s=initialCampaign();advance(s,0);const id=fighterRoster(s)[0].id,count=s.troops;
+ apply(s,{type:'combat',batchId:'first',hits:[{id,damage:1}]});assert.equal(fighterRoster(s).find(f=>f.id===id).hp,2);assert.equal(s.troops,count);
+ s=JSON.parse(JSON.stringify(s));apply(s,{type:'combat',batchId:'second',hits:[{id,damage:1}]});assert.equal(fighterRoster(s).find(f=>f.id===id).hp,1);
+ apply(s,{type:'combat',batchId:'third',hits:[{id,damage:1}]});assert.equal(fighterRoster(s).some(f=>f.id===id),false);assert.equal(s.troops,count-1);
+});
+test('three simultaneous zombie hits kill a healthy fighter exactly once',()=>{
+ const s=initialCampaign();advance(s,0);const id=fighterRoster(s)[0].id;
+ apply(s,{type:'combat',batchId:'surrounded',hits:[{id,damage:3}]});assert.equal(s.troops,47);assert.equal(fighterRoster(s).length,47);
+ apply(s,{type:'combat',batchId:'late-hit',hits:[{id,damage:1}]});assert.equal(s.troops,47);
+});
+test('combat retries are idempotent and recruitment never resurrects dead IDs or heals survivors',()=>{
+ const s=initialCampaign();advance(s,0);const [dead,wounded]=fighterRoster(s);const command={type:'combat',batchId:'retry',hits:[{id:dead.id,damage:3},{id:wounded.id,damage:1}]};
+ apply(s,command);apply(s,command);assert.equal(s.troops,47);assert.equal(fighterRoster(s).find(f=>f.id===wounded.id).hp,2);
+ s.captains=[{...s.captains[0],active:true,subagents:0}];advance(s,1/120);
+ assert.equal(fighterRoster(s).length,48);assert.equal(fighterRoster(s).some(f=>f.id===dead.id),false);assert.equal(fighterRoster(s).find(f=>f.id===wounded.id).hp,2);assert.equal(fighterRoster(s).at(-1).hp,3);
+});
+test('ordinary catch-up does not remove fighters who have not taken three hits',()=>{
+ const s=initialCampaign();advance(s,2);assert.equal(fighterRoster(s).length,48);assert.equal(s.troops,48);
 });
