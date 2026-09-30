@@ -7,15 +7,15 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@
 import World from '@/components/world';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
-import { initialCampaign, hordeSize, barricadeHealth, siegeState, rate, alphaWorking, timeLabel, CONSTRUCTION_COST, FACTORY_HEALTH, ALPHA_HEALTH, fighterRoster, residentRoster, factoryRoster, factoryRate, type Campaign, type Action, type AgentSnapshot } from '@/lib/game';
+import { initialCampaign, hordeSize, rate, alphaWorking, timeLabel, CONSTRUCTION_COST, FACTORY_HEALTH, ALPHA_HEALTH, fighterRoster, residentRoster, factoryRoster, factoryRate, type Campaign, type Action, type AgentSnapshot } from '@/lib/game';
 
 type CombatBatch = Extract<Action, { type: 'combat' }>;
 type DamageQueue = {
- hits: Map<number, number>; walls: Map<number, number>;
+ hits: Map<number, number>;
  residents: Map<string, number>; factories: Map<string, number>; shipDamage: number;
 };
 function emptyDamage(): DamageQueue {
- return { hits: new Map(), walls: new Map(), residents: new Map(), factories: new Map(), shipDamage: 0 };
+ return { hits: new Map(), residents: new Map(), factories: new Map(), shipDamage: 0 };
 }
 
 export default function Home() {
@@ -49,9 +49,8 @@ export default function Home() {
 
  function updateCombatView() {
   const queue = pendingDamage.current, batch = pendingBatch.current;
-  const view: DamageQueue = { hits: new Map(queue.hits), walls: new Map(queue.walls), residents: new Map(queue.residents), factories: new Map(queue.factories), shipDamage: queue.shipDamage + (batch?.shipDamage || 0) };
+  const view: DamageQueue = { hits: new Map(queue.hits), residents: new Map(queue.residents), factories: new Map(queue.factories), shipDamage: queue.shipDamage + (batch?.shipDamage || 0) };
   for (const hit of batch?.hits || []) view.hits.set(hit.id, (view.hits.get(hit.id) || 0) + hit.damage);
-  for (const hit of batch?.walls || []) view.walls.set(hit.id, (view.walls.get(hit.id) || 0) + hit.damage);
   for (const hit of batch?.residents || []) view.residents.set(hit.id, (view.residents.get(hit.id) || 0) + hit.damage);
   for (const hit of batch?.factories || []) view.factories.set(hit.id, (view.factories.get(hit.id) || 0) + hit.damage);
   setCombatDamage(view);
@@ -111,7 +110,7 @@ export default function Home() {
   finally { locked.current = false; if (!isCombat) setBusy(false); }
  }
  useEffect(() => { actionRef.current = command; });
- function recordHit<K extends 'hits' | 'walls' | 'residents' | 'factories'>(kind: K, id: K extends 'hits' | 'walls' ? number : string, cap: number) {
+ function recordHit<K extends 'hits' | 'residents' | 'factories'>(kind: K, id: K extends 'hits' ? number : string, cap: number) {
   if (!ready || campaignRef.current.overrunAt) return;
   const queue = pendingDamage.current[kind] as Map<typeof id, number>;
   queue.set(id, Math.min(cap, (queue.get(id) || 0) + 1));
@@ -122,7 +121,7 @@ export default function Home() {
   pendingDamage.current.shipDamage = Math.min(100, pendingDamage.current.shipDamage + damage);
   updateCombatView();
  }
- function queuedDamage(kind: 'hits' | 'walls' | 'residents' | 'factories', id: number | string) {
+ function queuedDamage(kind: 'hits' | 'residents' | 'factories', id: number | string) {
   const queue = combatDamage[kind] as Map<number | string, number>;
   return queue.get(id) || 0;
  }
@@ -136,7 +135,6 @@ export default function Home() {
     pendingBatch.current = {
      type: 'combat', batchId: crypto.randomUUID(), runId: campaignRef.current.runId,
      hits: Array.from(queue.hits, ([id, damage]) => ({ id, damage })),
-     walls: Array.from(queue.walls, ([id, damage]) => ({ id, damage })),
      residents: Array.from(queue.residents, ([id, damage]) => ({ id, damage })),
      factories: Array.from(queue.factories, ([id, damage]) => ({ id, damage })),
      shipDamage: queue.shipDamage, visual: true,
@@ -167,8 +165,6 @@ export default function Home() {
  const active = residents.filter(r => r.hp - queuedDamage('residents', r.id) > 0 && alphaWorking(s, r.id)).length;
  const aliveFighters = fighterRoster(s).filter(f => f.hp - queuedDamage('hits', f.id) > 0).length;
  const shipHealth = Math.max(0, s.health - combatDamage.shipDamage);
- const siege = siegeState(s);
- const breachedWalls = barricadeHealth({ ...s, siegeState: { ...siege, walls: siege.walls.map((hp, id) => Math.max(0, hp - queuedDamage('walls', id))) } }).filter(hp => hp <= 0).length;
  const captain = s.captains.find(c => c.id === captainId) || s.captains[0];
  const selectedFactory = factories[selected] || factories[0];
  const ownerFactories = captain ? factories.filter(f => f.ownerId === captain.id || f.ownerId.startsWith(`${captain.id}/sub/`)) : [];
@@ -187,7 +183,9 @@ export default function Home() {
     const data = await res.json() as { agents: AgentSnapshot[]; scannedAt: number; warnings: string[] };
     if (!Array.isArray(data.agents) || Date.now() - data.scannedAt > 15000) throw new Error('Companion activity is out of date.');
     if (cancelled) return;
-    if (await actionRef.current({ type: 'sync', agents: data.agents })) {
+    const synced = await actionRef.current({ type: 'sync', agents: data.agents });
+    if (cancelled) return;
+    if (synced) {
      setConnected(true); setConnectError(data.warnings.join(' ')); setConnectOpen(false);
     }
    } catch {
@@ -203,7 +201,9 @@ export default function Home() {
  function connect() { localStorage.setItem('lastlight-live', '1'); setEnabled(true); }
  async function demo() {
   setEnabled(false); localStorage.removeItem('lastlight-live'); setConnected(false);
-  if (await command({ type: 'demo' })) setConnectOpen(false);
+  if (await command({ type: 'demo' })) {
+   setConnected(false); setConnecting(false); setConnectOpen(false);
+  }
  }
  useEffect(() => {
   const ctx = (document as unknown as { modelContext?: { registerTool: (tool: unknown, options: unknown) => Promise<void> } }).modelContext;
@@ -233,7 +233,7 @@ export default function Home() {
 
  return <div className={`world-app ${nightView ? 'night-view' : ''} ${lost ? 'campaign-lost' : ''}`}>
   <World campaign={s} selected={selected} onBuilding={setSelected} onCaptain={setCaptainId} resetKey={resetKey} night={nightView} focusedCaptain={captainId}
-   onFighterHit={id => recordHit('hits', id, 3)} onWallHit={section => recordHit('walls', section, 24)}
+   onFighterHit={id => recordHit('hits', id, 3)}
    onResidentHit={id => recordHit('residents', id, 3)} onFactoryHit={id => recordHit('factories', id, 24)} onShipHit={shipHit} combatReady={ready && !lost} />
   <header className="world-header">
    <div className="world-brand"><span><Bot size={22} /></span><div>Bot Invasion<small>YOUR WORK. THEIR INVASION.</small></div></div>
@@ -260,7 +260,7 @@ export default function Home() {
    <aside className="right-panels">
     <section className="outpost-panel floating-panel">
      <div className="floating-heading"><div><span className="micro-label">ALPHA DEPLOYMENT FACTORY</span><h2>Landing ship</h2></div><span className="base-icon"><Rocket size={22} /></span></div>
-     <div className="horde-status"><span /><strong>{lost ? 'Landing ship destroyed' : `${hordeSize(s)} enemies approaching`}</strong><small>{lost ? 'This invasion has ended.' : `${aliveFighters + aliveAlphas} bots & builders · ${breachedWalls ? `${breachedWalls} shield breaches` : 'Shields holding'}`}</small></div>
+     <div className="horde-status"><span /><strong>{lost ? 'Landing ship destroyed' : `${hordeSize(s)} enemies approaching`}</strong><small>{lost ? 'This invasion has ended.' : `${aliveFighters + aliveAlphas} bots & builders · Open landing zone`}</small></div>
      <div className="health-line"><span>Ship hull</span><strong>{Math.round(shipHealth)}%</strong></div><Progress value={shipHealth} aria-label="Landing ship hull" />
      <div className="outpost-values"><span>ALPHAs alive <strong>{aliveAlphas}</strong></span><span>Factories producing <strong>{livingFactories.length} / {factories.length}</strong></span></div>
      <div className="world-production"><span><Swords size={15} />+{output.toFixed(0)}<small> battle bots / hr</small></span></div>
@@ -286,9 +286,9 @@ export default function Home() {
    <div className="world-bottom"><div className="simulation-tag"><span>{lost ? 'RUN ENDED' : s.liveMode ? 'LIVE AGENTS' : 'DEMO'}</span><small>{lost ? 'Start a new landing to continue.' : s.liveMode ? connected ? 'Connected · Updates every 5 seconds' : 'Activity paused · Companion disconnected' : ready ? 'Campaign saved · Demo ALPHAs' : 'Loading saved invasion…'}</small></div><div className="world-actions"><button className="button" disabled={s.liveMode || disabled} onClick={() => command({ type: 'advance' })}><Clock3 size={16} />Simulate 1 hour</button><button className="button" disabled={disabled} onClick={() => command({ type: 'night' })}><Moon size={16} />Stop for the night</button><button className="round-button" onClick={() => setResetKey(k => k + 1)} aria-label="Reset camera" title="Reset camera"><Crosshair size={17} /></button></div><div className="camera-hint">Drag to explore · Scroll to zoom</div></div>
   </main>
 
-  <Dialog open={connectOpen} onOpenChange={setConnectOpen}><DialogContent className="campaign-dialog"><DialogTitle>Deploy your coding agents</DialogTitle><DialogDescription>A local companion connects Codex and Claude Code sessions from this computer.</DialogDescription><div className="help-content"><p><strong>1. Start the companion</strong><br />Open <code>Start-Lastlight-Companion.command</code> in the project folder. Leave its terminal running.</p><p><strong>2. Connect this browser</strong><br />Allow local network access if your browser asks. Keep Bot Invasion open to build from live activity.</p><p><strong>3. Keep your ALPHAs working</strong><br />Each working chat and sub-agent builds its own battle bot factory. If an agent is waiting, open its conversation and respond. Resuming a destroyed ALPHA’s chat revives it while the ship survives.</p><p className="connection-note">Recent local sessions only. ChatGPT sign-in does not connect cloud chats. Session titles, project names and status are saved to your private campaign; conversation text stays on this computer.</p></div>{connectError && <p className="form-error" role="status">{connectError}</p>}<button className="button primary full" onClick={connect} disabled={!ready || connecting || lost}>{connecting ? 'Looking for the companion…' : connected ? 'Connected to local agents' : enabled ? 'Retrying automatically…' : 'Connect agents'}</button><button className="button full" onClick={demo} disabled={disabled}>Use demo ALPHAs</button></DialogContent></Dialog>
+  <Dialog open={connectOpen} onOpenChange={setConnectOpen}><DialogContent className="campaign-dialog"><DialogTitle>Deploy your coding agents</DialogTitle><DialogDescription>A local companion connects Codex and Claude Code sessions from this computer.</DialogDescription><div className="help-content"><p><strong>1. Start the companion</strong><br />Open <code>Start-Lastlight-Companion.command</code> in the project folder. Leave its terminal running.</p><p><strong>2. Connect this browser</strong><br />Allow local network access if your browser asks. Keep Bot Invasion open to build from live activity.</p><p><strong>3. Keep your ALPHAs working</strong><br />Each working chat and sub-agent builds its own battle bot factory. If an agent is waiting, open its conversation and respond. Resuming a destroyed ALPHA’s chat revives it while the ship survives.</p><p className="connection-note">Only working local sessions deploy new ALPHAs. ChatGPT sign-in does not connect cloud chats. Session titles, project names and status are saved to your private campaign; conversation text stays on this computer.</p></div>{connectError && <p className="form-error" role="status">{connectError}</p>}<button className="button primary full" onClick={connect} disabled={!ready || connecting || lost}>{connecting ? 'Looking for the companion…' : connected ? 'Connected to local agents' : enabled ? 'Retrying automatically…' : 'Connect agents'}</button><button className="button full" onClick={demo} disabled={disabled}>Use demo ALPHAs</button></DialogContent></Dialog>
   <Dialog open={open} onOpenChange={setOpen}><DialogContent className="campaign-dialog"><DialogTitle>Deploy an ALPHA</DialogTitle><DialogDescription>A new work session deploys a builder from the landing ship.</DialogDescription><form onSubmit={async e => { e.preventDefault(); if (await command({ type: 'add', name, project, tool })) { setOpen(false); setName(''); setProject(''); } }}><label>ALPHA name<Input value={name} onChange={e => setName(e.target.value)} required maxLength={40} placeholder="e.g. Atlas" /></label><label>Project or task<Input value={project} onChange={e => setProject(e.target.value)} required maxLength={90} placeholder="e.g. Work · Authentication" /></label><label>Coding agent<Select value={tool} onValueChange={setTool}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{['Codex', 'Claude Code', 'Other'].map(v => <SelectItem value={v} key={v}>{v}</SelectItem>)}</SelectContent></Select></label><p className="deployment-note"><Bot size={17} />Every ALPHA builds a factory. Factories make the battle bots.</p>{error && <p role="alert" className="form-error">{error}</p>}<button className="button primary full" disabled={disabled}>Start work & deploy</button></form></DialogContent></Dialog>
-  <Dialog open={help} onOpenChange={setHelp}><DialogContent className="campaign-dialog"><DialogTitle>Your work powers the invasion</DialogTitle><DialogDescription>Land on a hostile planet. Build your bot army. Survive as long as you can.</DialogDescription><div className="help-content"><p><strong>Every agent is an ALPHA.</strong> A chat deploys an ALPHA builder, and each sub-agent adds another. Each ALPHA builds and maintains its own battle bot factory. Factories produce the bots that fight the enemies.</p><p><strong>Build while you work.</strong> A factory takes about five minutes of active work to construct. A completed factory produces 60 battle bots per hour, including while its ALPHA is idle. Destroyed factories stop producing; their working ALPHAs reconstruct them.</p><p><strong>There is no final wave.</strong> About three enemies arrive for every battle bot and ALPHA builder, including sub-agents. The horde grows with your population and keeps its strength after losses. Broken shields leave holes enemies can use to attack builders, factories and the ship. When work stops, factories and bots are gradually destroyed. Fewer factories mean fewer replacements, and eventually the landing ship falls.</p><p><strong>Stuck or idle ALPHAs are vulnerable.</strong> An unanswered request pauses construction. An ALPHA has three health points and can be destroyed. Resume working in that same chat to revive it, or start a new chat to deploy a new ALPHA.</p><p><strong>The ship is your ALPHA factory.</strong> It deploys new ALPHAs and revives existing ones. Its destruction ends the run permanently. You can then start a new landing.</p><p><strong>Connect real agents</strong> with the local companion. Activity follows recent local Codex and Claude Code sessions. Open an ALPHA’s conversation to answer requests. If the companion disconnects, work expires after 25 seconds; quiet sessions become idle after 30 minutes. Detection depends on local session files.</p><p><strong>Demo mode</strong> lets you start and pause sessions yourself. “Simulate 1 hour” advances the invasion. “Stop for the night” pauses all work and simulates eight hours of attacks. Progress and damage are saved, with up to seven days of offline catch-up.</p><p className="connection-note">Normal ChatGPT chats and cloud-only agents are not connected by signing in. The companion shares session titles, project names and activity status, without conversation messages.</p></div></DialogContent></Dialog>
-  <Dialog open={!!s.report && !lost} onOpenChange={v => { if (!v) command({ type: 'dismiss' }); }}><DialogContent className="campaign-dialog night-dialog"><Moon size={30} /><DialogTitle>The landing ship survived.</DialogTitle><DialogDescription>Morning report · Day {s.report?.day}. The planet is still fighting back.</DialogDescription><div className="report-grid"><div><strong>{s.report?.troopsLost}</strong><span>battle bots lost</span></div><div><strong>{s.report?.defenseLost ?? 0}</strong><span>fortification lost</span></div><div><strong>{s.report?.healthLost}%</strong><span>ship hull lost</span></div></div><p>Resume your chats to revive ALPHAs, rebuild factories and replace your battle bots.</p><button className="button primary full" onClick={() => command({ type: 'dismiss' })}>Back to invasion</button></DialogContent></Dialog>
+  <Dialog open={help} onOpenChange={setHelp}><DialogContent className="campaign-dialog"><DialogTitle>Your work powers the invasion</DialogTitle><DialogDescription>Land on a hostile planet. Build your bot army. Survive as long as you can.</DialogDescription><div className="help-content"><p><strong>Every agent is an ALPHA.</strong> A chat deploys an ALPHA builder, and each sub-agent adds another. Each ALPHA builds and maintains its own battle bot factory. Factories produce the bots that fight the enemies.</p><p><strong>Build while you work.</strong> A factory takes about five minutes of active work to construct. A completed factory produces 60 battle bots per hour, including while its ALPHA is idle. Destroyed factories stop producing; their working ALPHAs reconstruct them.</p><p><strong>There is no final wave.</strong> About three enemies arrive for every battle bot and ALPHA builder, including sub-agents. The horde grows with your population and keeps its strength after losses. The open landing zone lets enemies reach builders, factories and the ship. Battle bots are your defense. When work stops, factories and bots are gradually destroyed. Fewer factories mean fewer replacements, and eventually the landing ship falls.</p><p><strong>Stuck or idle ALPHAs are vulnerable.</strong> An unanswered request pauses construction. An ALPHA has three health points and can be destroyed. Resume working in that same chat to revive it, or start a new chat to deploy a new ALPHA.</p><p><strong>The ship is your ALPHA factory.</strong> It deploys new ALPHAs and revives existing ones. Its destruction ends the run permanently. You can then start a new landing.</p><p><strong>Connect real agents</strong> with the local companion. Working local Codex and Claude Code sessions deploy ALPHAs. Deployed ALPHAs remain connected when their session pauses or waits for input. Open an ALPHA’s conversation to answer requests. If the companion disconnects, work expires after 25 seconds; quiet sessions become idle after 30 minutes. Detection depends on local session files.</p><p><strong>Demo mode</strong> lets you start and pause sessions yourself. “Simulate 1 hour” advances the invasion. “Stop for the night” pauses all work and simulates eight hours of attacks. Progress and damage are saved, with up to seven days of offline catch-up.</p><p className="connection-note">Normal ChatGPT chats and cloud-only agents are not connected by signing in. The companion shares session titles, project names and activity status, without conversation messages.</p></div></DialogContent></Dialog>
+  <Dialog open={!!s.report && !lost} onOpenChange={v => { if (!v) command({ type: 'dismiss' }); }}><DialogContent className="campaign-dialog night-dialog"><Moon size={30} /><DialogTitle>The landing ship survived.</DialogTitle><DialogDescription>Morning report · Day {s.report?.day}. The planet is still fighting back.</DialogDescription><div className="report-grid"><div><strong>{s.report?.troopsLost}</strong><span>battle bots lost</span></div><div><strong>{livingFactories.length}</strong><span>factories online</span></div><div><strong>{s.report?.healthLost}%</strong><span>ship hull lost</span></div></div><p>Resume your chats to revive ALPHAs, rebuild factories and replace your battle bots.</p><button className="button primary full" onClick={() => command({ type: 'dismiss' })}>Back to invasion</button></DialogContent></Dialog>
  </div>;
 }
