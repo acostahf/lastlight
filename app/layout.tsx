@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Lastlight — Workload Command",
-  description: "An explorable 3D workload campaign. Recruit captains, fortify your outpost, and hold back the horde.",
+  title: "Bot Invasion — Your Work Powers the Invasion",
+  description: "Your coding agents deploy ALPHA bots to build battle bot factories on a hostile planet. Keep working, defend the landing ship, and survive the endless invasion.",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
