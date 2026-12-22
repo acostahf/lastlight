@@ -29,8 +29,12 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# Local environment and platform secrets; commit only safe templates.
 .env*
+!.env.example
+.dev.vars*
+!.dev.vars.example
+/.openai/hosting.json
 
 # vercel
 .vercel
@@ -48,3 +52,40 @@ next-env.d.ts
 
 # TypeScript cache
 *.tsbuildinfo
+
+# Local credentials and authentication caches
+*.key
+*.p12
+*.pfx
+*.crt
+credentials.json
+auth.json
+.claude.json
+service-account*.json
+.auth/
+
+# Agent transcripts, session stores, and captured private activity
+.codex/
+.claude/
+.agents/
+/sessions/
+/transcripts/
+/snapshots/
+*.jsonl
+
+# Runtime data, databases, logs, and caches (db/ and build/ contain source)
+/data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+/logs/
+.cache/
+.cache-*/
+/tmp/
+/temp/
+*.bak
+*.swp
